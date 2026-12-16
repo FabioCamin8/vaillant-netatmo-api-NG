@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — Boiler system mode control
+
+- Restore `ThermostatClient.async_set_system_mode(device_id, module_id, system_mode)` via `api/setsystemmode`. Use it to switch between winter, summer and frost guard. Read back `Device.system_mode` on a subsequent refresh.
+- The existing `async_set_home_data` method remains available for home settings.
+- Thanks to @LeoAlioth for [#20](https://github.com/LEOSCHUMY/vaillant-netatmo-api-NG/pull/20) and for verifying all three modes on a vSMART with the companion [Home Assistant change](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG/pull/44#issuecomment-7733428619).
+
 ## 0.4.0 — Room setpoints and home heating modes
 
 ### Added
