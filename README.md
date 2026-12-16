@@ -20,6 +20,7 @@ This fork is also independent of the original project's maintainer. See [LICENSE
 
 ## Features
 
+- Since `0.5.0`, `ThermostatClient.async_set_system_mode(device_id, module_id, system_mode)` switches the boiler between `SystemMode.WINTER` (heating), `SystemMode.SUMMER` (hot water only) and `SystemMode.FROSTGUARD` (standby). Use the module ID of the thermostat paired with the target device.
 - Existing authenticated thermostat data access and heating controls from the upstream library.
 - `ThermostatClient.async_get_homes_data()` for homes, rooms and `Room.module_ids`.
 - `ThermostatClient.async_get_home_status(home_id)` for room status (including measured temperature, target temperature and reachability) keyed by room ID.
@@ -29,10 +30,10 @@ This fork is also independent of the original project's maintainer. See [LICENSE
 
 ## Installation
 
-Choose a **published version** from [PyPI](https://pypi.org/project/vaillant-netatmo-api-ng/) or [GitHub Releases](https://github.com/LEOSCHUMY/vaillant-netatmo-api-NG/releases), and read the documentation at that release tag. Merging release preparation does not publish the package; the command below requires version 0.4.0 to be available on PyPI.
+Choose a **published version** from [PyPI](https://pypi.org/project/vaillant-netatmo-api-ng/) or [GitHub Releases](https://github.com/LEOSCHUMY/vaillant-netatmo-api-NG/releases), and read the documentation at that release tag. Merging release preparation does not publish the package; the command below requires version 0.5.0 to be available on PyPI.
 
 ```bash
-python -m pip install 'vaillant-netatmo-api-ng==0.4.0'
+python -m pip install 'vaillant-netatmo-api-ng==0.5.0'
 ```
 
 The **distribution name** is `vaillant-netatmo-api-ng`; version **0.3.0 and later** uses the separate Python **import name** `vaillant_netatmo_api_ng`:
