@@ -96,6 +96,22 @@ whether a boolean is available. Match module IDs within the requested home's
 topology. Each snapshot is uncached, but the API's server-side update latency
 is not guaranteed and no measurement timestamp is inferred.
 
+### Ecosystem profiles and optional settings reads (unreleased)
+
+`ThermostatClient(client, token_store, profile=..., optional_read_policy=...)` keeps the Vaillant vSMART behaviour by default. For MiGo accounts pass `profile=profile_for_client_id(client_id)` (or `MIGO_PROFILE`): `homesdata` then uses the MiGo app identifier. Control requests and `homestatus` are unchanged for every profile.
+
+Three optional reads return validated records or raise `NonOkResponseException`; an empty `getreadonlydevicestate` list is a valid result:
+
+```python
+home = await client.async_get_detailed_home(home_id)      # advanced heating settings per module
+config = await client.async_get_home_config(home_id)      # hot water settings and limits
+modules = await client.async_get_readonly_device_states()
+```
+
+They run under `OptionalReadPolicy` (default: 2 attempts, 10 s timeout, at most 2 s between attempts), so an unavailable optional endpoint does not hold up the essential refresh. Only timeouts, network errors and 5xx responses are retried. `RequestUnauthorizedException` (401/403), `RequestBackoffException` (429) and `RequestUnsupportedException` (404/405, a `RequestClientException`) are raised at once. With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are retried by GET when the POST is answered with 405.
+
+`HomeStatus.room_records` and `HomeStatus.module_records` give the raw `homestatus` records by ID for fields without a typed attribute, such as `heating_power_request`, `humidity`, `water_pressure`, `wifi_strength` and `rf_strength`. A missing key means not reported; `0` and `False` are values. `heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps.
+
 ### Existing authentication and thermostat operations
 
 ### Getting the token from the OAuth API

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Shared read-only client for vSMART and MiGo
+
+### Added
+
+- `EcosystemProfile` with `VAILLANT_PROFILE` (default) and `MIGO_PROFILE`, selected by `profile_for_client_id`. `ThermostatClient` and `thermostat_client` take an optional `profile`; `homesdata` sends the profile's app identifier. Control requests and `homestatus` keep the Vaillant parameters.
+- Optional reads `async_get_detailed_home`, `async_get_home_config` and `async_get_readonly_device_states`, validated before they return: an error status, `error`/`errors`, another home or a non-list `rooms`/`modules` raise `NonOkResponseException`. An empty module list is valid.
+- `OptionalReadPolicy`: a bounded, configurable retry for the optional reads (default 2 attempts, 10 s timeout). The retry of existing methods is unchanged.
+- `RequestUnsupportedException` for HTTP 404/405, a subclass of `RequestClientException`, so existing handlers still catch it.
+- `HomeStatus.room_records` and `HomeStatus.module_records`: raw `homestatus` records by ID, conflicting duplicates left out. Both default to empty, so positional construction keeps working.
+- Conversions `heating_curve_from_api`/`heating_curve_to_api` (API/10) and `hysteresis_from_api`/`hysteresis_to_api` ((API+1)/10), checked against the official vSMART and MiGo apps.
+
+### Fixes
+
+- `ThermostatAuth` rebuilt each request without its extensions, so the request timeout (15 s, or the client's default) never reached the transport. The rebuilt requests now keep them.
+
 ## 0.5.0 — Boiler system mode control
 
 - Restore `ThermostatClient.async_set_system_mode(device_id, module_id, system_mode)` via `api/setsystemmode`. Use it to switch between winter, summer and frost guard. Read back `Device.system_mode` on a subsequent refresh.

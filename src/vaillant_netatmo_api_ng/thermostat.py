@@ -11,11 +11,20 @@ from enum import Enum
 from typing import AsyncGenerator, Callable
 
 from httpx import AsyncClient
+from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_random_exponential
 
 from .home import Home, Room, ThermMode, TemperatureControlMode, ThermSetpointMode
 from .homestatus import HomeStatus, RoomStatus, parse_home_status, parse_home_status_snapshot
-from .base import BaseClient
-from .errors import NonOkResponseException, UnsuportedArgumentsException
+from .base import _API_HOST, BaseClient
+from .ecosystem import VAILLANT_PROFILE, EcosystemProfile, OptionalReadPolicy
+from .errors import (
+    NonOkResponseException,
+    RequestUnsupportedException,
+    RetryableException,
+    UnsuportedArgumentsException,
+    client_error_handler,
+)
+from .settings import valid_detailed_home, valid_home_config, valid_readonly_modules
 from .thermostat_auth import ThermostatAuth
 from .time import now
 from .token import Token, TokenStore
@@ -48,6 +57,8 @@ def _log_response_timestamp_fields(value: object, prefix: str) -> None:
 
 _HOMES_DATA_PATH = "api/homesdata"
 _HOME_STATUS_PATH = "syncapi/v1/homestatus"
+_GET_CONFIGS_PATH = "syncapi/v1/getconfigs"
+_GET_READONLY_DEVICE_STATE_PATH = "syncapi/v1/getreadonlydevicestate"
 _VAILLANT_APP_VERSION = "2.4.5.0"
 _SET_HOME_DATA = "api/sethomedata"
 _SET_STATE = "syncapi/v1/setstate"
@@ -74,11 +85,12 @@ async def thermostat_client(
     client_secret: str,
     token: Token,
     on_token_update: Callable[[Token], None],
+    profile: EcosystemProfile = VAILLANT_PROFILE,
 ) -> AsyncGenerator[ThermostatClient, None]:
     client = AsyncClient()
     token_store = TokenStore(client_id, client_secret, token, on_token_update)
 
-    c = ThermostatClient(client, token_store)
+    c = ThermostatClient(client, token_store, profile=profile)
 
     try:
         yield c
@@ -97,14 +109,19 @@ class ThermostatClient(BaseClient):
         self,
         client: AsyncClient,
         token_store: TokenStore,
+        profile: EcosystemProfile = VAILLANT_PROFILE,
+        optional_read_policy: OptionalReadPolicy = OptionalReadPolicy(),
     ) -> None:
         """
         Create new thermostat client instance.
 
-        Uses the provided parameters to instantiate the BaseClient class.
+        Uses the provided parameters to instantiate the BaseClient class. The defaults keep the
+        Vaillant vSMART behaviour of earlier releases.
         """
 
         super().__init__(client, ThermostatAuth(token_store))
+        self.profile = profile
+        self.optional_read_policy = optional_read_policy
 
     async def async_get_homes_data(self) -> list[Home]:
         """
@@ -114,8 +131,8 @@ class ThermostatClient(BaseClient):
         """
         path = _HOMES_DATA_PATH
         data = {
-            "app_type": _VAILLANT_APP_ID,
-            "app_identifier": _VAILLANT_APP_ID,
+            "app_type": self.profile.app_identifier,
+            "app_identifier": self.profile.app_identifier,
             "sync_measurements": True,
         }
 
@@ -164,6 +181,71 @@ class ThermostatClient(BaseClient):
                 "app_version": _VAILLANT_APP_VERSION,
             },
         )
+
+    async def async_get_detailed_home(self, home_id: str) -> dict:
+        """Optional read: one home's homesdata record with detailed_config.
+
+        Carries the advanced heating settings of its modules (heating type, algorithm,
+        heating curve, hysteresis, PID period). Raises NonOkResponseException when the
+        response is not valid or does not contain the home exactly once.
+        """
+        response = await self._optional_read(_HOMES_DATA_PATH, {"home_id": _home_id(home_id), "detailed_config": True})
+        return valid_detailed_home(response, home_id, _HOMES_DATA_PATH)
+
+    async def async_get_home_config(self, home_id: str) -> dict:
+        """Optional read: the getconfigs home record (hot water settings and limits)."""
+        response = await self._optional_read(_GET_CONFIGS_PATH, {"home_id": _home_id(home_id)}, sync=True)
+        return valid_home_config(response, home_id, _GET_CONFIGS_PATH)
+
+    async def async_get_readonly_device_states(self) -> list[dict]:
+        """Optional read: getreadonlydevicestate module records. An empty list is valid."""
+        response = await self._optional_read(_GET_READONLY_DEVICE_STATE_PATH, {}, sync=True)
+        return valid_readonly_modules(response, _GET_READONLY_DEVICE_STATE_PATH)
+
+    async def _optional_read(self, path: str, params: dict, sync: bool = False) -> object:
+        """Run an optional read under the bounded optional_read_policy.
+
+        Only retryable errors are retried. Unauthorized, rate-limited and unsupported
+        requests are raised at once, and a body that is not JSON raises
+        NonOkResponseException.
+        """
+        policy = self.optional_read_policy
+        retrying = AsyncRetrying(
+            retry=retry_if_exception_type(RetryableException),
+            stop=stop_after_attempt(policy.attempts),
+            wait=wait_random_exponential(multiplier=0.5, max=policy.max_wait),
+            reraise=True,
+        )
+        async for attempt in retrying:
+            with attempt:
+                return await self._optional_request(path, params, sync)
+
+    async def _optional_request(self, path: str, params: dict, sync: bool) -> object:
+        timeout = self.optional_read_policy.timeout
+        try:
+            with client_error_handler():
+                response = await self._client.post(
+                    f"{_API_HOST}{path}", json=params, auth=self._auth, timeout=timeout
+                )
+                response.raise_for_status()
+        except RequestUnsupportedException as ex:
+            if not (sync and self.profile.sync_get_fallback and ex.response["status_code"] == 405):
+                raise
+            # Some ecosystems serve the sync reads only by GET. The JSON content type makes
+            # ThermostatAuth send the Bearer token.
+            with client_error_handler():
+                response = await self._client.get(
+                    f"{_API_HOST}{path}",
+                    params=params,
+                    headers={"content-type": "application/json"},
+                    auth=self._auth,
+                    timeout=timeout,
+                )
+                response.raise_for_status()
+        try:
+            return response.json()
+        except ValueError:
+            raise NonOkResponseException("Response is not valid JSON", path=path) from None
 
     async def async_set_system_mode(
         self, device_id: str, module_id: str, system_mode: SystemMode
@@ -581,6 +663,12 @@ class ThermostatClient(BaseClient):
             )
 
         return setpoint_temp
+
+
+def _home_id(home_id: str) -> str:
+    if not isinstance(home_id, str) or not home_id:
+        raise ValueError("home_id must be a non-empty string")
+    return home_id
 
 
 class Device:

@@ -1,0 +1,338 @@
+"""Ecosystem profiles, optional reads, extended homestatus and conversions."""
+
+import json
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from vaillant_netatmo_api_ng import (
+    MIGO_PROFILE,
+    VAILLANT_PROFILE,
+    NetworkTimeoutException,
+    NonOkResponseException,
+    OptionalReadPolicy,
+    RequestBackoffException,
+    RequestClientException,
+    RequestServerException,
+    RequestUnauthorizedException,
+    RequestUnsupportedException,
+    ThermostatClient,
+    Token,
+    TokenStore,
+    heating_curve_from_api,
+    heating_curve_to_api,
+    hysteresis_from_api,
+    hysteresis_to_api,
+    profile_for_client_id,
+)
+from vaillant_netatmo_api_ng.homestatus import HomeStatus, parse_home_status_snapshot
+
+FAST = OptionalReadPolicy(attempts=3, timeout=1.0, max_wait=0)
+HOME = {"id": "home", "rooms": [{"id": "room"}], "modules": [{"id": "module", "heating_curve_slope": 8}]}
+
+
+def make_client(handler, profile=VAILLANT_PROFILE, policy=FAST):
+    """Return a client whose requests go to handler(request) -> response or exception."""
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        result = handler(request, len(calls))
+        if isinstance(result, Exception):
+            raise result
+        response = result if isinstance(result, httpx.Response) else httpx.Response(200, json=result)
+        # MockTransport leaves elapsed unset; the library's error sanitizer reads it.
+        response.elapsed = timedelta(0)
+        return response
+
+    token = Token({"access_token": "12345", "refresh_token": "abcde", "expires_at": ""})
+    store = TokenStore("client", "secret", token, lambda _token: None)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
+    client = ThermostatClient(http, store, profile=profile, optional_read_policy=policy)
+    return client, calls
+
+
+def body(request):
+    return json.loads(request.content) if request.content else None
+
+
+# Profiles and compatibility
+
+
+def test_defaults_keep_vaillant_behaviour():
+    client = ThermostatClient(httpx.AsyncClient(), TokenStore("c", "s", None, lambda _t: None))
+    assert client.profile is VAILLANT_PROFILE
+    assert client.optional_read_policy == OptionalReadPolicy()
+
+
+@pytest.mark.parametrize("client_id,expected", [
+    ("na_client_android_sdbg", MIGO_PROFILE),
+    ("na_client_android_vaillant", VAILLANT_PROFILE),
+    ("", VAILLANT_PROFILE),
+    (None, VAILLANT_PROFILE),
+])
+def test_profile_for_client_id(client_id, expected):
+    assert profile_for_client_id(client_id) is expected
+
+
+@pytest.mark.parametrize("profile", [VAILLANT_PROFILE, MIGO_PROFILE])
+async def test_homesdata_uses_profile_app_identifier(profile):
+    client, calls = make_client(lambda r, n: {"status": "ok", "body": {"homes": [HOME]}}, profile)
+    homes = await client.async_get_homes_data()
+    assert [home.id for home in homes] == ["home"]
+    sent = body(calls[0])
+    assert sent["app_type"] == sent["app_identifier"] == profile.app_identifier
+
+
+async def test_homestatus_keeps_vaillant_parameters_for_migo():
+    status = {"status": "ok", "body": {"home": {"id": "home", "rooms": [], "modules": []}}}
+    client, calls = make_client(lambda r, n: status, MIGO_PROFILE)
+    await client.async_get_home_status_snapshot("home")
+    assert body(calls[0])["app_type"] == "app_thermostat_vaillant"
+
+
+@pytest.mark.parametrize("kwargs", [{"attempts": 0}, {"timeout": 0}, {"max_wait": -1}])
+def test_policy_rejects_invalid_values(kwargs):
+    with pytest.raises(ValueError):
+        OptionalReadPolicy(**kwargs)
+
+
+# Optional reads: success shapes
+
+
+async def test_detailed_home_returns_the_requested_home():
+    other = {"id": "other", "modules": []}
+    client, calls = make_client(lambda r, n: {"status": "ok", "body": {"homes": [other, HOME]}})
+    assert await client.async_get_detailed_home("home") == HOME
+    assert calls[0].url.path == "/api/homesdata"
+    assert body(calls[0]) == {"home_id": "home", "detailed_config": True}
+
+
+async def test_home_config_and_readonly_states():
+    def handler(request, n):
+        if request.url.path.endswith("getconfigs"):
+            return {"status": "ok", "body": {"home": {"id": "home", "modules": [{"dhw_always_on": False}]}}}
+        return {"status": "ok", "body": {"data": {"modules": [{"id": "gateway"}, "noise"]}}}
+
+    client, calls = make_client(handler)
+    assert (await client.async_get_home_config("home"))["modules"] == [{"dhw_always_on": False}]
+    assert await client.async_get_readonly_device_states() == [{"id": "gateway"}]
+    assert body(calls[0]) == {"home_id": "home"}
+    assert body(calls[1]) == {}
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "ok", "body": {"modules": []}},
+    {"status": "ok", "body": {}},
+    {"status": "ok", "body": []},
+])
+async def test_readonly_empty_results_are_valid(payload):
+    client, _ = make_client(lambda r, n: payload)
+    assert await client.async_get_readonly_device_states() == []
+
+
+# Optional reads: invalid responses
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "error", "error": {"code": 2}},
+    {"status": "ok", "error": {"code": 2}, "body": {"homes": [HOME]}},
+    {"status": "ok", "body": {"errors": [{"code": 2}], "homes": [HOME]}},
+    {"status": "ok", "body": {"homes": {}}},
+    {"status": "ok", "body": {"homes": []}},
+    {"status": "ok", "body": {"homes": [HOME, HOME]}},
+    {"status": "ok", "body": {"homes": [{"id": "home", "modules": {}}]}},
+    {"status": "ok"},
+    [],
+])
+async def test_detailed_home_rejects_invalid_responses(payload):
+    client, _ = make_client(lambda r, n: payload)
+    with pytest.raises(NonOkResponseException):
+        await client.async_get_detailed_home("home")
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "ok", "body": {"home": {"id": "other"}}},
+    {"status": "ok", "body": {"home": {}}},
+    {"status": "ok", "body": {"home": {"id": "home", "rooms": "x"}}},
+    {"status": "failed", "body": {"home": {"id": "home"}}},
+])
+async def test_home_config_rejects_invalid_responses(payload):
+    client, _ = make_client(lambda r, n: payload)
+    with pytest.raises(NonOkResponseException):
+        await client.async_get_home_config("home")
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "error", "body": {"modules": [{"id": "x"}]}},
+    {"status": "ok", "errors": [{"code": 2}], "body": {"modules": []}},
+    {"status": "ok", "body": {"modules": {}}},
+    {"status": "ok", "body": {"data": {"modules": "x"}}},
+    {"status": "ok"},
+])
+async def test_readonly_rejects_invalid_responses(payload):
+    client, _ = make_client(lambda r, n: payload)
+    with pytest.raises(NonOkResponseException):
+        await client.async_get_readonly_device_states()
+
+
+async def test_invalid_json_is_an_invalid_response():
+    client, _ = make_client(lambda r, n: httpx.Response(200, content=b"<html>"))
+    with pytest.raises(NonOkResponseException):
+        await client.async_get_home_config("home")
+
+
+async def test_empty_home_id_is_rejected_without_request():
+    client, calls = make_client(lambda r, n: {})
+    with pytest.raises(ValueError):
+        await client.async_get_home_config("")
+    assert calls == []
+
+
+# Optional reads: error distinction and bounded retry
+
+
+@pytest.mark.parametrize("status,exception", [
+    (401, RequestUnauthorizedException),
+    (403, RequestUnauthorizedException),
+    (429, RequestBackoffException),
+    (404, RequestUnsupportedException),
+    (405, RequestUnsupportedException),
+    (400, RequestClientException),
+])
+async def test_non_retryable_errors_are_raised_at_once(status, exception):
+    client, calls = make_client(lambda r, n: httpx.Response(status))
+    with pytest.raises(exception):
+        await client.async_get_readonly_device_states()
+    # 401/403 go through the existing token refresh once; nothing is retried by the policy.
+    reads = [c for c in calls if c.url.path.endswith("getreadonlydevicestate")]
+    assert len(reads) == (2 if status in (401, 403) else 1)
+
+
+def test_unsupported_is_still_a_client_error():
+    assert issubclass(RequestUnsupportedException, RequestClientException)
+
+
+async def test_temporary_errors_are_retried_within_the_policy():
+    client, calls = make_client(lambda r, n: httpx.Response(503))
+    with pytest.raises(RequestServerException):
+        await client.async_get_readonly_device_states()
+    assert len(calls) == FAST.attempts
+
+
+async def test_timeout_then_success():
+    def handler(request, n):
+        if n == 1:
+            return httpx.ReadTimeout("slow", request=request)
+        return {"status": "ok", "body": {"modules": []}}
+
+    client, calls = make_client(handler)
+    assert await client.async_get_readonly_device_states() == []
+    assert len(calls) == 2
+
+
+async def test_single_attempt_policy_does_not_retry():
+    client, calls = make_client(
+        lambda r, n: httpx.ReadTimeout("slow", request=r), policy=OptionalReadPolicy(attempts=1)
+    )
+    with pytest.raises(NetworkTimeoutException):
+        await client.async_get_readonly_device_states()
+    assert len(calls) == 1
+
+
+async def test_policy_timeout_is_used():
+    client, calls = make_client(lambda r, n: {"status": "ok", "body": {}},
+                                policy=OptionalReadPolicy(timeout=4.0))
+    await client.async_get_readonly_device_states()
+    assert calls[0].extensions["timeout"]["read"] == 4.0
+
+
+async def test_essential_requests_keep_their_timeout():
+    status = {"status": "ok", "body": {"home": {"id": "home", "rooms": [], "modules": []}}}
+    client, calls = make_client(lambda r, n: status)
+    await client.async_get_home_status_snapshot("home")
+    assert calls[0].extensions["timeout"]["read"] == 15.0
+
+
+# GET fallback
+
+
+async def test_migo_retries_sync_reads_with_get_on_405():
+    def handler(request, n):
+        if request.method == "POST":
+            return httpx.Response(405)
+        return {"status": "ok", "body": {"home": {"id": "home"}}}
+
+    client, calls = make_client(handler, MIGO_PROFILE)
+    assert await client.async_get_home_config("home") == {"id": "home"}
+    assert [c.method for c in calls] == ["POST", "GET"]
+    assert calls[1].url.params["home_id"] == "home"
+    assert calls[1].headers["authorization"] == "Bearer 12345"
+
+
+async def test_get_fallback_429_is_rate_limited():
+    client, _ = make_client(
+        lambda r, n: httpx.Response(405 if r.method == "POST" else 429), MIGO_PROFILE
+    )
+    with pytest.raises(RequestBackoffException):
+        await client.async_get_readonly_device_states()
+
+
+async def test_vaillant_and_detailed_homesdata_never_fall_back_to_get():
+    client, calls = make_client(lambda r, n: httpx.Response(405))
+    with pytest.raises(RequestUnsupportedException):
+        await client.async_get_home_config("home")
+    migo, migo_calls = make_client(lambda r, n: httpx.Response(405), MIGO_PROFILE)
+    with pytest.raises(RequestUnsupportedException):
+        await migo.async_get_detailed_home("home")
+    assert [c.method for c in calls + migo_calls] == ["POST", "POST"]
+
+
+# Extended homestatus
+
+
+def status(rooms, modules):
+    return {"status": "ok", "body": {"home": {"id": "home", "rooms": rooms, "modules": modules}}}
+
+
+def test_homestatus_exposes_raw_records_with_zero_and_false():
+    room = {"id": "room", "therm_measured_temperature": 19.5, "heating_power_request": 0, "humidity": 48}
+    module = {"id": "gateway", "water_pressure": 1.4, "boiler_status": False, "wifi_strength": 0}
+    result = parse_home_status_snapshot(status([room, dict(room)], [module, {"id": "x"}, "noise"]), "home")
+    assert result.room_records == {"room": room}
+    assert result.module_records["gateway"] == module
+    assert result.module_records["gateway"]["wifi_strength"] == 0
+    assert result.boiler_statuses == {"gateway": False}
+
+
+def test_homestatus_drops_conflicting_duplicate_records():
+    modules = [{"id": "m", "water_pressure": 1.4}, {"id": "m", "water_pressure": 1.9}, {"id": "m", "water_pressure": 1.4}]
+    result = parse_home_status_snapshot(status([], modules), "home")
+    assert result.module_records == {}
+
+
+def test_homestatus_positional_construction_still_works():
+    snapshot = HomeStatus({}, {})
+    assert snapshot.room_records == {} and snapshot.module_records == {}
+
+
+# Conversions
+
+
+@pytest.mark.parametrize("raw,app", [(8, 0.8), (15, 1.5), (0, 0.0)])
+def test_heating_curve(raw, app):
+    assert heating_curve_from_api(raw) == pytest.approx(app)
+    assert heating_curve_to_api(app) == raw
+
+
+@pytest.mark.parametrize("raw,app", [(0, 0.1), (4, 0.5), (9, 1.0)])
+def test_hysteresis(raw, app):
+    assert hysteresis_from_api(raw) == pytest.approx(app)
+    assert hysteresis_to_api(app) == raw
+
+
+@pytest.mark.parametrize("value", [None, True, "8", float("nan"), float("inf"), []])
+def test_conversions_reject_non_numbers(value):
+    assert heating_curve_from_api(value) is None
+    assert hysteresis_from_api(value) is None

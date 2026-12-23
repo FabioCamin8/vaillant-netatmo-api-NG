@@ -1,6 +1,20 @@
 """Module HTTP communication with the Netatmo API."""
 
 from .auth import AuthClient, auth_client
+from .conversions import (
+    api_number,
+    heating_curve_from_api,
+    heating_curve_to_api,
+    hysteresis_from_api,
+    hysteresis_to_api,
+)
+from .ecosystem import (
+    MIGO_PROFILE,
+    VAILLANT_PROFILE,
+    EcosystemProfile,
+    OptionalReadPolicy,
+    profile_for_client_id,
+)
 from .errors import (
     ApiException,
     NonOkResponseException,
@@ -12,6 +26,7 @@ from .errors import (
     RequestException,
     RequestServerException,
     RequestUnauthorizedException,
+    RequestUnsupportedException,
     RetryableException,
     UnsuportedArgumentsException,
 )
@@ -54,6 +69,17 @@ __all__ = [
     "RequestException",
     "RequestServerException",
     "RequestUnauthorizedException",
+    "RequestUnsupportedException",
+    "EcosystemProfile",
+    "OptionalReadPolicy",
+    "MIGO_PROFILE",
+    "VAILLANT_PROFILE",
+    "profile_for_client_id",
+    "api_number",
+    "heating_curve_from_api",
+    "heating_curve_to_api",
+    "hysteresis_from_api",
+    "hysteresis_to_api",
     "RetryableException",
     "UnsuportedArgumentsException",
     "Home",
