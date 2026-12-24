@@ -1,14 +1,60 @@
-"""Validation of the optional settings and read-only state responses.
+"""Models and validation of the optional settings and read-only state responses.
 
-Each function returns the validated part of a response or raises NonOkResponseException,
+Each valid_* function returns the validated part of a response or raises NonOkResponseException,
 so a failed read is never mistaken for an empty one. Exceptions carry no response body.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import NonOkResponseException
+from .homestatus import _records_by_id
+
+
+@dataclass(frozen=True)
+class ModuleSettings:
+    """Raw hot water settings of one module, as reported by one settings read.
+
+    A field is None when that read did not report it or reported another type.
+
+    dhw_control has been seen as "instantaneous" and "water_tank". It does not show
+    whether a hot water tank exists. The detailed homesdata read reports it.
+    dhw_always_on is reported by getconfigs only. Its meaning is not verified.
+    """
+
+    module_id: str
+    dhw_control: str | None = None
+    dhw_always_on: bool | None = None
+
+
+@dataclass(frozen=True)
+class HomeSettings:
+    """One home from a settings read: typed modules by stable ID and the raw home record.
+
+    record holds every field the API returned, including those without a typed attribute.
+    modules leaves out records without an ID and conflicting duplicates. Equality compares
+    the raw record too; repr leaves it out.
+    """
+
+    modules: dict[str, ModuleSettings]
+    record: dict = field(repr=False)
+
+
+def parse_home_settings(record: dict) -> HomeSettings:
+    """Build the typed form of a validated home record."""
+
+    modules = {}
+    for module_id, module in _records_by_id(record.get("modules")).items():
+        control = module.get("dhw_control")
+        always_on = module.get("dhw_always_on")
+        modules[module_id] = ModuleSettings(
+            module_id,
+            control if isinstance(control, str) else None,
+            always_on if isinstance(always_on, bool) else None,
+        )
+    return HomeSettings(modules, record)
 
 
 def _has_error(record: Any) -> bool:

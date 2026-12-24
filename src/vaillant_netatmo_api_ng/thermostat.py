@@ -26,7 +26,7 @@ from .errors import (
     UnsuportedArgumentsException,
     client_error_handler,
 )
-from .settings import valid_detailed_home, valid_home_config, valid_readonly_modules
+from .settings import HomeSettings, parse_home_settings, valid_detailed_home, valid_home_config, valid_readonly_modules
 from .thermostat_auth import ThermostatAuth
 from .time import now
 from .token import Token, TokenStore
@@ -185,24 +185,26 @@ class ThermostatClient(BaseClient):
             },
         )
 
-    async def async_get_detailed_home(self, home_id: str) -> dict:
+    async def async_get_detailed_home(self, home_id: str) -> HomeSettings:
         """Optional read: one home's homesdata record with detailed_config.
 
-        Carries the advanced heating settings of its modules (heating type, algorithm,
-        heating curve, hysteresis, PID period). Raises NonOkResponseException when the
-        response is not valid or does not contain the home exactly once.
+        The raw record carries the advanced heating settings of its modules (heating type,
+        algorithm, heating curve, hysteresis, PID period); dhw_control is also typed.
+        Raises NonOkResponseException when the response is not valid or does not contain
+        the home exactly once.
         """
         response = await self._optional_read(_HOMES_DATA_PATH, {"home_id": _home_id(home_id), "detailed_config": True})
-        return valid_detailed_home(response, home_id, _HOMES_DATA_PATH)
+        return parse_home_settings(valid_detailed_home(response, home_id, _HOMES_DATA_PATH))
 
-    async def async_get_home_config(self, home_id: str) -> dict:
+    async def async_get_home_config(self, home_id: str) -> HomeSettings:
         """Optional read: the getconfigs home record (hot water settings and limits).
 
+        dhw_always_on is typed; the other fields are in the raw record.
         With the GET fallback of the profile the home ID is part of the URL, so httpx's
         INFO logging shows it.
         """
         response = await self._optional_read(_GET_CONFIGS_PATH, {"home_id": _home_id(home_id)}, sync=True)
-        return valid_home_config(response, home_id, _GET_CONFIGS_PATH)
+        return parse_home_settings(valid_home_config(response, home_id, _GET_CONFIGS_PATH))
 
     async def async_get_readonly_device_states(self) -> list[dict]:
         """Optional read: getreadonlydevicestate module records. An empty list is valid."""

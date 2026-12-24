@@ -11,6 +11,7 @@
 - `HomeStatus.room_records` and `HomeStatus.module_records`: raw `homestatus` records by ID, conflicting duplicates left out. Both default to empty, so positional construction keeps working. Equality compares them too; `repr` leaves them out.
 - Conversions `heating_curve_from_api`/`heating_curve_to_api` (API/10) and `hysteresis_from_api`/`hysteresis_to_api` ((API+1)/10). The heating curve was checked on the vSMART and MiGo apps, the hysteresis on vSMART only.
 - `Device.dhw_control`: the raw `getthermostatsdata` value, `None` when missing. Seen so far: `instantaneous` and `water_tank`. It does not show whether a hot water tank exists.
+- `async_get_detailed_home` and `async_get_home_config` return `HomeSettings`: the raw home in `record`, and a `ModuleSettings` per module ID with `dhw_control` (from the detailed read) and `dhw_always_on` (from `getconfigs`; its meaning is not verified). A value that was not reported is `None`.
 
 ### Fixes
 

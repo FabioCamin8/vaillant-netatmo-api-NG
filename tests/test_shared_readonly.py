@@ -23,6 +23,8 @@ from vaillant_netatmo_api_ng import (
     RequestUnauthorizedException,
     RequestUnsupportedException,
     Device,
+    HomeSettings,
+    ModuleSettings,
     ThermostatClient,
     Token,
     TokenStore,
@@ -113,7 +115,7 @@ def test_policy_rejects_invalid_values(kwargs):
 async def test_detailed_home_returns_the_requested_home():
     other = {"id": "other", "modules": []}
     client, calls = make_client(lambda r, n: {"status": "ok", "body": {"homes": [other, HOME]}})
-    assert await client.async_get_detailed_home("home") == HOME
+    assert (await client.async_get_detailed_home("home")).record == HOME
     assert calls[0].url.path == "/api/homesdata"
     assert body(calls[0]) == {"home_id": "home", "detailed_config": True}
 
@@ -125,7 +127,7 @@ async def test_home_config_and_readonly_states():
         return {"status": "ok", "body": {"data": {"modules": [{"id": "gateway"}, "noise"]}}}
 
     client, calls = make_client(handler)
-    assert (await client.async_get_home_config("home"))["modules"] == [{"dhw_always_on": False}]
+    assert (await client.async_get_home_config("home")).record["modules"] == [{"dhw_always_on": False}]
     assert await client.async_get_readonly_device_states() == [{"id": "gateway"}]
     assert body(calls[0]) == {"home_id": "home"}
     assert body(calls[1]) == {}
@@ -144,7 +146,7 @@ async def test_readonly_empty_results_are_valid(payload):
 
 async def test_home_config_without_id_is_accepted():
     client, _ = make_client(lambda r, n: {"status": "ok", "body": {"home": {"modules": []}}})
-    assert await client.async_get_home_config("home") == {"modules": []}
+    assert (await client.async_get_home_config("home")).record == {"modules": []}
 
 
 # Optional reads: invalid responses
@@ -366,7 +368,7 @@ async def test_migo_retries_sync_reads_with_get_on_405():
         return {"status": "ok", "body": {"home": {"id": "home"}}}
 
     client, calls = make_client(handler, MIGO_PROFILE)
-    assert await client.async_get_home_config("home") == {"id": "home"}
+    assert (await client.async_get_home_config("home")).record == {"id": "home"}
     assert [c.method for c in calls] == ["POST", "GET"]
     assert calls[1].url.params["home_id"] == "home"
     assert calls[1].headers["authorization"] == "Bearer 12345"
@@ -489,6 +491,57 @@ def test_device_equality_and_repr_ignore_dhw_control():
     )
     assert first == second
     assert "water_tank" not in repr(first)
+
+
+async def read_settings(read, modules):
+    """Return the HomeSettings of the detailed read or of getconfigs for these modules."""
+    home = {"id": "home", "modules": modules}
+    payload = {"homes": [home]} if read == "detailed" else {"home": home}
+    client, _ = make_client(lambda r, n: {"status": "ok", "body": payload})
+    if read == "detailed":
+        return await client.async_get_detailed_home("home")
+    return await client.async_get_home_config("home")
+
+
+@pytest.mark.parametrize("read,raw,control,always_on", [
+    ("config", {"dhw_always_on": True}, None, True),
+    ("config", {"dhw_always_on": False}, None, False),
+    ("config", {"dhw_always_on": 0}, None, None),
+    ("config", {"dhw_always_on": "false"}, None, None),
+    ("config", {}, None, None),
+    ("detailed", {"dhw_control": "water_tank"}, "water_tank", None),
+    ("detailed", {"dhw_control": "something_new"}, "something_new", None),
+    ("detailed", {"dhw_control": False}, None, None),
+    ("detailed", {}, None, None),
+])
+async def test_module_settings(read, raw, control, always_on):
+    module = {"id": "gateway", "dhw_setpoint_temperature": 55, **raw}
+    settings = await read_settings(read, [module])
+    assert settings.modules["gateway"].dhw_control == control
+    assert settings.modules["gateway"].dhw_always_on is always_on
+    assert settings.record == {"id": "home", "modules": [module]}
+
+
+async def test_module_settings_leave_out_ambiguous_modules():
+    modules = [
+        {"id": "same", "dhw_always_on": False}, {"id": "same", "dhw_always_on": False},
+        {"id": "conflict", "dhw_always_on": False}, {"id": "conflict", "dhw_always_on": True},
+        {"dhw_always_on": True}, "noise",
+    ]
+    settings = await read_settings("config", modules)
+    assert settings.modules == {"same": ModuleSettings("same", dhw_always_on=False)}
+    assert settings.record["modules"] == modules
+
+
+async def test_home_settings_without_modules():
+    client, _ = make_client(lambda r, n: {"status": "ok", "body": {"home": {"id": "home"}}})
+    assert (await client.async_get_home_config("home")).modules == {}
+
+
+def test_home_settings_repr_leaves_out_the_raw_record():
+    settings = HomeSettings({}, {"name": "raw-home"})
+    assert "raw-home" not in repr(settings)
+    assert settings != HomeSettings({}, {"name": "other"})
 
 
 # Conversions

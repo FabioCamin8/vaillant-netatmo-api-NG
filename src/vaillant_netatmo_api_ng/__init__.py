@@ -38,6 +38,7 @@ from .home import (
     ThermSetpointMode,
 )
 from .homestatus import HomeStatus, RoomStatus
+from .settings import HomeSettings, ModuleSettings
 from .thermostat import (
     Device,
     Measured,
@@ -84,6 +85,8 @@ __all__ = [
     "UnsuportedArgumentsException",
     "Home",
     "HomeStatus",
+    "HomeSettings",
+    "ModuleSettings",
     "RoomStatus",
     "Room",
     "TemperatureControlMode",
