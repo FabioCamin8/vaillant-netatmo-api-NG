@@ -1,19 +1,24 @@
 """Ecosystem profiles, optional reads, extended homestatus and conversions."""
 
+import asyncio
+import inspect
 import json
 from datetime import timedelta
 
 import httpx
 import pytest
+from tenacity import wait_fixed
 
 from vaillant_netatmo_api_ng import (
     MIGO_PROFILE,
     VAILLANT_PROFILE,
+    NetworkException,
     NetworkTimeoutException,
     NonOkResponseException,
     OptionalReadPolicy,
     RequestBackoffException,
     RequestClientException,
+    RequestException,
     RequestServerException,
     RequestUnauthorizedException,
     RequestUnsupportedException,
@@ -36,9 +41,11 @@ def make_client(handler, profile=VAILLANT_PROFILE, policy=FAST):
     """Return a client whose requests go to handler(request) -> response or exception."""
     calls = []
 
-    def transport(request):
+    async def transport(request):
         calls.append(request)
         result = handler(request, len(calls))
+        if inspect.isawaitable(result):
+            result = await result
         if isinstance(result, Exception):
             raise result
         response = result if isinstance(result, httpx.Response) else httpx.Response(200, json=result)
@@ -241,6 +248,88 @@ async def test_single_attempt_policy_does_not_retry():
     assert len(calls) == 1
 
 
+async def test_server_disconnect_is_a_retried_network_error():
+    client, calls = make_client(lambda r, n: httpx.RemoteProtocolError("Server disconnected", request=r))
+    with pytest.raises(NetworkException):
+        await client.async_get_readonly_device_states()
+    assert len(calls) == FAST.attempts
+
+
+async def test_server_disconnect_then_success():
+    def handler(request, n):
+        if n == 1:
+            return httpx.RemoteProtocolError("Server disconnected", request=request)
+        return {"status": "ok", "body": {"modules": []}}
+
+    client, calls = make_client(handler)
+    assert await client.async_get_readonly_device_states() == []
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("call", [
+    lambda client: client.async_get_home_status_snapshot("home"),
+    lambda client: client.async_set_hot_water_temperature("device", 50),
+], ids=["read", "write"])
+async def test_server_disconnect_is_not_retried_by_existing_methods(call):
+    client, calls = make_client(lambda r, n: httpx.RemoteProtocolError("Server disconnected", request=r))
+    with pytest.raises(httpx.RemoteProtocolError):
+        await call(client)
+    assert len(calls) == 1
+
+
+async def test_redirect_is_raised_at_once():
+    client, calls = make_client(lambda r, n: httpx.Response(302, headers={"location": "https://example.invalid/"}))
+    with pytest.raises(RequestException):
+        await client.async_get_readonly_device_states()
+    assert len(calls) == 1
+
+
+async def test_permanent_403_refreshes_once_and_repeats_once():
+    def handler(request, n):
+        if request.url.path == "/oauth2/token":
+            return {"access_token": "67890", "refresh_token": "fghij", "expires_in": 10800}
+        return httpx.Response(403)
+
+    client, calls = make_client(handler)
+    with pytest.raises(RequestUnauthorizedException):
+        await client.async_get_readonly_device_states()
+    read = "/syncapi/v1/getreadonlydevicestate"
+    assert [c.url.path for c in calls] == [read, "/oauth2/token", read]
+    assert calls[2].headers["authorization"] == "Bearer 67890"
+
+
+async def test_cancellation_during_the_request():
+    started = asyncio.Event()
+
+    async def never_answers():
+        started.set()
+        await asyncio.Event().wait()
+
+    client, calls = make_client(
+        lambda r, n: never_answers(), policy=OptionalReadPolicy(attempts=2, max_wait=0)
+    )
+    task = asyncio.create_task(client.async_get_readonly_device_states())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1)
+    assert len(calls) == 1
+
+
+async def test_cancellation_during_the_wait(monkeypatch):
+    monkeypatch.setattr(
+        "vaillant_netatmo_api_ng.thermostat.wait_random_exponential", lambda **_kwargs: wait_fixed(60)
+    )
+    client, calls = make_client(lambda r, n: httpx.Response(503))
+    task = asyncio.create_task(client.async_get_readonly_device_states())
+    await asyncio.sleep(0.05)
+    assert len(calls) == 1 and not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1)
+    assert len(calls) == 1
+
+
 async def test_policy_timeout_is_used():
     client, calls = make_client(lambda r, n: {"status": "ok", "body": {}},
                                 policy=OptionalReadPolicy(timeout=4.0))
@@ -277,6 +366,31 @@ async def test_get_fallback_429_is_rate_limited():
     )
     with pytest.raises(RequestBackoffException):
         await client.async_get_readonly_device_states()
+
+
+async def test_get_fallback_server_disconnect_is_a_retried_network_error():
+    def handler(request, n):
+        if request.method == "POST":
+            return httpx.Response(405)
+        return httpx.RemoteProtocolError("Server disconnected", request=request)
+
+    client, calls = make_client(handler, MIGO_PROFILE)
+    with pytest.raises(NetworkException):
+        await client.async_get_readonly_device_states()
+    assert [c.method for c in calls] == ["POST", "GET"] * FAST.attempts
+
+
+async def test_get_fallback_server_disconnect_then_success():
+    def handler(request, n):
+        if request.method == "POST":
+            return httpx.Response(405)
+        if n == 2:
+            return httpx.RemoteProtocolError("Server disconnected", request=request)
+        return {"status": "ok", "body": {"modules": []}}
+
+    client, calls = make_client(handler, MIGO_PROFILE)
+    assert await client.async_get_readonly_device_states() == []
+    assert [c.method for c in calls] == ["POST", "GET", "POST", "GET"]
 
 
 async def test_vaillant_and_detailed_homesdata_never_fall_back_to_get():

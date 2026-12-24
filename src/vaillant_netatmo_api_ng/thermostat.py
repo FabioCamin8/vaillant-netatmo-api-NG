@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import logging
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, time
 from enum import Enum
-from typing import AsyncGenerator, Callable
+from typing import AsyncGenerator, Callable, Generator
 
-from httpx import AsyncClient
+from httpx import AsyncClient, TransportError
 from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_random_exponential
 
 from .home import Home, Room, ThermMode, TemperatureControlMode, ThermSetpointMode
@@ -18,9 +18,11 @@ from .homestatus import HomeStatus, RoomStatus, parse_home_status, parse_home_st
 from .base import _API_HOST, BaseClient
 from .ecosystem import VAILLANT_PROFILE, EcosystemProfile, OptionalReadPolicy
 from .errors import (
+    NetworkException,
+    NetworkTimeoutException,
     NonOkResponseException,
+    RequestServerException,
     RequestUnsupportedException,
-    RetryableException,
     UnsuportedArgumentsException,
     client_error_handler,
 )
@@ -77,6 +79,7 @@ _VAILLANT_SYNC_DEVICE_ID = "all"
 _VAILLANT_APP_ID = "app_thermostat_vaillant"
 _RESPONSE_STATUS_OK = "ok"
 _SETPOINT_DEFAULT_DURATION_MINS = 120
+_OPTIONAL_READ_RETRY_ERRORS = (NetworkTimeoutException, NetworkException, RequestServerException)
 
 
 @asynccontextmanager
@@ -205,13 +208,13 @@ class ThermostatClient(BaseClient):
     async def _optional_read(self, path: str, params: dict, sync: bool = False) -> object:
         """Run an optional read under the bounded optional_read_policy.
 
-        Only retryable errors are retried. Unauthorized, rate-limited and unsupported
-        requests are raised at once, and a body that is not JSON raises
-        NonOkResponseException.
+        Only timeouts, network errors and 5xx responses are retried. Unauthorized,
+        rate-limited, unsupported and redirected requests are raised at once, and a
+        body that is not JSON raises NonOkResponseException.
         """
         policy = self.optional_read_policy
         retrying = AsyncRetrying(
-            retry=retry_if_exception_type(RetryableException),
+            retry=retry_if_exception_type(_OPTIONAL_READ_RETRY_ERRORS),
             stop=stop_after_attempt(policy.attempts),
             wait=wait_random_exponential(multiplier=0.5, max=policy.max_wait),
             reraise=True,
@@ -223,7 +226,7 @@ class ThermostatClient(BaseClient):
     async def _optional_request(self, path: str, params: dict, sync: bool) -> object:
         timeout = self.optional_read_policy.timeout
         try:
-            with client_error_handler():
+            with _optional_read_error_handler():
                 response = await self._client.post(
                     f"{_API_HOST}{path}", json=params, auth=self._auth, timeout=timeout
                 )
@@ -233,7 +236,7 @@ class ThermostatClient(BaseClient):
                 raise
             # Some ecosystems serve the sync reads only by GET. The JSON content type makes
             # ThermostatAuth send the Bearer token.
-            with client_error_handler():
+            with _optional_read_error_handler():
                 response = await self._client.get(
                     f"{_API_HOST}{path}",
                     params=params,
@@ -663,6 +666,20 @@ class ThermostatClient(BaseClient):
             )
 
         return setpoint_temp
+
+
+@contextmanager
+def _optional_read_error_handler() -> Generator[None]:
+    """client_error_handler for optional reads, which may safely repeat a request.
+
+    Any other transport error, such as a server disconnect, becomes a NetworkException.
+    The existing methods do not get this, because their retry would also repeat writes.
+    """
+    try:
+        with client_error_handler():
+            yield
+    except TransportError as e:
+        raise NetworkException("Unknown transport error while accessing the API. Retry the request or check the network if the issue persists.", e.request, None) from e
 
 
 def _home_id(home_id: str) -> str:
