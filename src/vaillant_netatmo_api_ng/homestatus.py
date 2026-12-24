@@ -49,8 +49,8 @@ class HomeStatus:
 
     rooms: dict[str, RoomStatus]
     boiler_statuses: dict[str, bool]
-    room_records: dict[str, dict] = field(default_factory=dict)
-    module_records: dict[str, dict] = field(default_factory=dict)
+    room_records: dict[str, dict] = field(default_factory=dict, repr=False)
+    module_records: dict[str, dict] = field(default_factory=dict, repr=False)
 
 
 def parse_home_status_snapshot(response: dict, expected_home_id: str) -> HomeStatus:

@@ -75,6 +75,7 @@ def test_defaults_keep_vaillant_behaviour():
 
 @pytest.mark.parametrize("client_id,expected", [
     ("na_client_android_sdbg", MIGO_PROFILE),
+    ("NA_CLIENT_ANDROID_SDBG", MIGO_PROFILE),
     ("na_client_android_vaillant", VAILLANT_PROFILE),
     ("", VAILLANT_PROFILE),
     (None, VAILLANT_PROFILE),
@@ -439,6 +440,15 @@ def test_homestatus_drops_conflicting_duplicate_records():
 def test_homestatus_positional_construction_still_works():
     snapshot = HomeStatus({}, {})
     assert snapshot.room_records == {} and snapshot.module_records == {}
+
+
+def test_homestatus_repr_leaves_out_raw_records():
+    result = parse_home_status_snapshot(
+        status([{"id": "room", "name": "raw-room"}], [{"id": "gateway", "name": "raw-module"}]), "home"
+    )
+    assert result.room_records and result.module_records
+    assert "raw-room" not in repr(result) and "raw-module" not in repr(result)
+    assert "_records" not in repr(result)
 
 
 # Conversions

@@ -26,7 +26,7 @@ MIGO_PROFILE = EcosystemProfile("migo", "app_thermostat_sdbg", sync_get_fallback
 def profile_for_client_id(client_id: str | None) -> EcosystemProfile:
     """Return the MiGo profile for a MiGo app client ID, otherwise the Vaillant profile."""
 
-    return MIGO_PROFILE if isinstance(client_id, str) and "sdbg" in client_id else VAILLANT_PROFILE
+    return MIGO_PROFILE if isinstance(client_id, str) and "sdbg" in client_id.lower() else VAILLANT_PROFILE
 
 
 @dataclass(frozen=True)
