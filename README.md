@@ -108,9 +108,13 @@ config = await client.async_get_home_config(home_id)      # hot water settings a
 modules = await client.async_get_readonly_device_states()
 ```
 
-They run under `OptionalReadPolicy` (default: 2 attempts, 10 s timeout, at most 2 s between attempts), so an unavailable optional endpoint does not hold up the essential refresh. Only timeouts, network errors and 5xx responses are retried. `RequestUnauthorizedException` (401/403), `RequestBackoffException` (429) and `RequestUnsupportedException` (404/405, a `RequestClientException`) are raised at once. With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are retried by GET when the POST is answered with 405.
+They run under `OptionalReadPolicy` (default: 2 attempts, 10 s timeout, at most 2 s between attempts) instead of the longer retry of the other methods. The timeout is httpx's timeout for each phase of a request, not a limit on the total time. Only timeouts, network errors (server disconnects included) and 5xx responses are retried. `RequestBackoffException` (429), `RequestUnsupportedException` (404/405, a `RequestClientException`) and `RequestException` (3xx) are raised at once. `RequestUnauthorizedException` (401/403) is raised after one token refresh and one repeat of the request, without further attempts.
 
-`HomeStatus.room_records` and `HomeStatus.module_records` give the raw `homestatus` records by ID for fields without a typed attribute, such as `heating_power_request`, `humidity`, `water_pressure`, `wifi_strength` and `rf_strength`. A missing key means not reported; `0` and `False` are values. `heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps.
+With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by GET when the POST is answered with 405. This is an extra request within the same attempt. For `getconfigs` it puts the home ID in the URL, so httpx's INFO logging shows it.
+
+`HomeStatus.room_records` and `HomeStatus.module_records` give the raw `homestatus` records by ID for fields without a typed attribute, such as `heating_power_request`, `humidity`, `water_pressure`, `wifi_strength` and `rf_strength`. A missing key means not reported; `0` and `False` are values. `HomeStatus` equality compares the raw records too; `repr` leaves them out.
+
+`heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps and return `None` for invalid input. The heating curve was checked on vSMART and MiGo, the hysteresis on vSMART only.
 
 ### Existing authentication and thermostat operations
 

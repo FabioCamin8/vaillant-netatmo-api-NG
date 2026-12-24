@@ -1,7 +1,10 @@
 """Conversions between raw API values and the values shown by the official apps.
 
-Verified on vSMART and MiGo: heating curve and hysteresis. Each function returns None
-for a missing, boolean, non-numeric or non-finite value; 0 is a valid value.
+The heating curve was checked against the vSMART and MiGo apps. The hysteresis was
+checked on vSMART only, because the MiGo account tested did not report the field.
+
+The *_from_api functions return None for a missing, boolean, non-numeric or non-finite
+value; 0 is a valid value. The *_to_api functions expect a number and do not validate it.
 """
 
 from __future__ import annotations

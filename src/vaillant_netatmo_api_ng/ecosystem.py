@@ -31,12 +31,16 @@ def profile_for_client_id(client_id: str | None) -> EcosystemProfile:
 
 @dataclass(frozen=True)
 class OptionalReadPolicy:
-    """Bounded retry for optional reads, so they never hold up the essential refresh.
+    """Bounded retry for optional reads, separate from the longer retry of the other methods.
 
-    attempts counts the first request. Only retryable errors (timeouts, network errors,
-    5xx) are retried, waiting at most max_wait seconds between attempts. timeout is the
-    per-request timeout in seconds. Authentication errors, HTTP 429 and unsupported
-    endpoints are raised at once.
+    attempts counts the first one. Only timeouts, network errors and 5xx responses are
+    retried, waiting at most max_wait seconds between attempts. HTTP 429, unsupported
+    endpoints and redirects are raised at once. HTTP 401/403 is raised after one token
+    refresh and one repeat of the request, without further attempts.
+
+    timeout is httpx's timeout in seconds for each phase of a request (connect, write, each
+    read, pool), not a limit on the total time. The GET fallback of a profile is an extra
+    request within the same attempt.
     """
 
     attempts: int = 2

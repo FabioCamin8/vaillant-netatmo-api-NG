@@ -196,7 +196,11 @@ class ThermostatClient(BaseClient):
         return valid_detailed_home(response, home_id, _HOMES_DATA_PATH)
 
     async def async_get_home_config(self, home_id: str) -> dict:
-        """Optional read: the getconfigs home record (hot water settings and limits)."""
+        """Optional read: the getconfigs home record (hot water settings and limits).
+
+        With the GET fallback of the profile the home ID is part of the URL, so httpx's
+        INFO logging shows it.
+        """
         response = await self._optional_read(_GET_CONFIGS_PATH, {"home_id": _home_id(home_id)}, sync=True)
         return valid_home_config(response, home_id, _GET_CONFIGS_PATH)
 
@@ -208,9 +212,10 @@ class ThermostatClient(BaseClient):
     async def _optional_read(self, path: str, params: dict, sync: bool = False) -> object:
         """Run an optional read under the bounded optional_read_policy.
 
-        Only timeouts, network errors and 5xx responses are retried. Unauthorized,
-        rate-limited, unsupported and redirected requests are raised at once, and a
-        body that is not JSON raises NonOkResponseException.
+        Only timeouts, network errors and 5xx responses are retried. Rate-limited,
+        unsupported and redirected requests are raised at once, unauthorized ones after
+        the token refresh and one repeat done by ThermostatAuth. A body that is not JSON
+        raises NonOkResponseException.
         """
         policy = self.optional_read_policy
         retrying = AsyncRetrying(

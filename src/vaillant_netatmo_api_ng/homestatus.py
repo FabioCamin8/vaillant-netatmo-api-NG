@@ -44,7 +44,7 @@ class HomeStatus:
     without a typed attribute (for example heating_power_request, humidity,
     water_pressure, wifi_strength, rf_strength). A field absent from a record was
     not reported; 0 and False are reported values. Conflicting duplicate records
-    are left out.
+    are left out. Equality compares the raw records too; repr leaves them out.
     """
 
     rooms: dict[str, RoomStatus]
