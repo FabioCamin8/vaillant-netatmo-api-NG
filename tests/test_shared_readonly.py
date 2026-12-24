@@ -131,12 +131,18 @@ async def test_home_config_and_readonly_states():
 
 @pytest.mark.parametrize("payload", [
     {"status": "ok", "body": {"modules": []}},
+    {"status": "ok", "body": {"errors": [], "modules": []}},  # the shape a MiGo account returns
     {"status": "ok", "body": {}},
     {"status": "ok", "body": []},
 ])
 async def test_readonly_empty_results_are_valid(payload):
     client, _ = make_client(lambda r, n: payload)
     assert await client.async_get_readonly_device_states() == []
+
+
+async def test_home_config_without_id_is_accepted():
+    client, _ = make_client(lambda r, n: {"status": "ok", "body": {"home": {"modules": []}}})
+    assert await client.async_get_home_config("home") == {"modules": []}
 
 
 # Optional reads: invalid responses
@@ -176,6 +182,10 @@ async def test_home_config_rejects_invalid_responses(payload):
     {"status": "ok", "errors": [{"code": 2}], "body": {"modules": []}},
     {"status": "ok", "body": {"modules": {}}},
     {"status": "ok", "body": {"data": {"modules": "x"}}},
+    {"status": "ok", "body": {"foo": 1}},
+    {"status": "ok", "body": {"data": None}},
+    {"status": "ok", "body": {"data": {}}},
+    {"status": "ok", "body": {"home": {"id": "home", "modules": [{"id": "x"}]}}},
     {"status": "ok"},
 ])
 async def test_readonly_rejects_invalid_responses(payload):

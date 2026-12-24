@@ -47,7 +47,10 @@ def valid_detailed_home(response: Any, home_id: str, path: str) -> dict:
 
 
 def valid_home_config(response: Any, home_id: str, path: str) -> dict:
-    """Return the getconfigs home record, which must describe home_id."""
+    """Return the getconfigs home record, which must not describe another home.
+
+    A record without an id is accepted, as the official app does.
+    """
 
     body = _body(response, path)
     home = body.get("home") if isinstance(body, dict) else None
@@ -61,8 +64,9 @@ def valid_home_config(response: Any, home_id: str, path: str) -> dict:
 def valid_readonly_modules(response: Any, path: str) -> list[dict]:
     """Return the getreadonlydevicestate module records.
 
-    Accepts body.modules, body.data.modules or a list body. A dict body without
-    modules is a valid empty result; non-dict module entries are dropped.
+    Accepts body.modules, body.data.modules or a list body; non-dict module entries
+    are dropped. An empty body ({}) is a valid empty result. Any other dict body
+    without modules is an unexpected shape and raises NonOkResponseException.
     """
 
     body = _body(response, path)
@@ -71,7 +75,7 @@ def valid_readonly_modules(response: Any, path: str) -> list[dict]:
     elif isinstance(body, dict):
         data = body.get("data")
         source = data if isinstance(data, dict) and "modules" in data else body
-        modules = source.get("modules", [])
+        modules = source.get("modules") if body else []
     else:
         raise NonOkResponseException("Missing body", path=path)
     if not isinstance(modules, list):
