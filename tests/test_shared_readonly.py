@@ -22,6 +22,7 @@ from vaillant_netatmo_api_ng import (
     RequestServerException,
     RequestUnauthorizedException,
     RequestUnsupportedException,
+    Device,
     ThermostatClient,
     Token,
     TokenStore,
@@ -449,6 +450,45 @@ def test_homestatus_repr_leaves_out_raw_records():
     assert result.room_records and result.module_records
     assert "raw-room" not in repr(result) and "raw-module" not in repr(result)
     assert "_records" not in repr(result)
+
+
+# Hot water fields
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ({"dhw_control": "water_tank"}, "water_tank"),
+    ({"dhw_control": "instantaneous"}, "instantaneous"),
+    ({"dhw_control": "something_new"}, "something_new"),
+    ({}, None),
+    ({"dhw_control": None}, None),
+    ({"dhw_control": True}, None),
+    ({"dhw_control": 1}, None),
+])
+async def test_device_dhw_control(raw, expected):
+    device = {"_id": "device", "system_mode": "winter", "modules": [], **raw}
+    client, _ = make_client(lambda r, n: {"status": "ok", "body": {"devices": [device]}})
+    devices = await client.async_get_thermostats_data()
+    assert devices[0].dhw_control == expected
+
+
+def test_device_keeps_the_0_5_0_positional_arguments():
+    device = Device(
+        "device", "NAVaillant", "Boiler", 1, 2, 50.0, 65.0, 35.0, 90, {"te": 5}, "winter",
+        {"setpoint_activate": True}, [{"_id": "module"}],
+    )
+    assert (device.id, device.dhw, device.setpoint_default_duration) == ("device", 50.0, 90)
+    assert device.setpoint_hwb.setpoint_activate is True
+    assert [module.id for module in device.modules] == ["module"]
+    assert device.dhw_control is None
+
+
+def test_device_equality_and_repr_ignore_dhw_control():
+    first, second = (
+        Device("device", system_mode="winter", dhw=dhw, dhw_control=control)
+        for dhw, control in ((50, "water_tank"), (55, "instantaneous"))
+    )
+    assert first == second
+    assert "water_tank" not in repr(first)
 
 
 # Conversions

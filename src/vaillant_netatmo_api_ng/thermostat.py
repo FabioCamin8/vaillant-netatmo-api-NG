@@ -694,7 +694,11 @@ def _home_id(home_id: str) -> str:
 
 
 class Device:
-    """Device model representing a Vaillant boiler. Contains multiple modules."""
+    """Device model representing a Vaillant boiler. Contains multiple modules.
+
+    dhw_control is the raw API value, None when it is missing or not a string. Seen so far:
+    "instantaneous" and "water_tank". It does not show whether a hot water tank exists.
+    """
 
     def __init__(
         self,
@@ -711,6 +715,7 @@ class Device:
         system_mode: str | None = None,
         setpoint_hwb: dict = {},
         modules: list[dict] = [],
+        dhw_control: str | None = None,
         **kwargs,
     ) -> None:
         """Create new device model."""
@@ -728,6 +733,7 @@ class Device:
         self.system_mode = SystemMode(system_mode)
         self.setpoint_hwb = Setpoint(**setpoint_hwb)
         self.modules = [Module(**module) for module in modules]
+        self.dhw_control = dhw_control if isinstance(dhw_control, str) else None
 
     def __eq__(self, other: Device):
         if not isinstance(other, Device):

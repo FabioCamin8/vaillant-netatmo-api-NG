@@ -116,6 +116,8 @@ With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by
 
 `heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps and return `None` for invalid input. The heating curve was checked on vSMART and MiGo, the hysteresis on vSMART only.
 
+`Device.dhw_control` is the raw value from `getthermostatsdata`, `None` when missing. Seen so far: `instantaneous` and `water_tank`. It does not show whether a hot water tank exists.
+
 ### Existing authentication and thermostat operations
 
 ### Getting the token from the OAuth API
