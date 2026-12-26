@@ -6,7 +6,7 @@
 
 - `EcosystemProfile` with `VAILLANT_PROFILE` (default) and `MIGO_PROFILE`, selected by `profile_for_client_id`. `ThermostatClient` and `thermostat_client` take an optional `profile`; `homesdata` sends the profile's app identifier. Control requests and `homestatus` keep the Vaillant parameters.
 - Optional reads `async_get_detailed_home`, `async_get_home_config` and `async_get_readonly_device_states`, validated before they return: an error status, `error`/`errors`, another home or a non-list `rooms`/`modules` raise `NonOkResponseException`. For `getreadonlydevicestate`, an empty module list or an empty body is valid; any other body without `modules` is not.
-- `OptionalReadPolicy`: a bounded, configurable retry for the optional reads (default 2 attempts, 10 s timeout for each phase of a request). Only timeouts, network errors (server disconnects included) and 5xx responses are retried. The retry settings of existing methods are unchanged; see Fixes for how the timeout affects them.
+- `OptionalReadPolicy`: a bounded, configurable retry for the optional reads (default 2 attempts, 10 s timeout for each phase of a request). Only timeouts, network errors (server disconnects included) and 5xx responses are retried. The existing reads keep their retry; see Fixes for the writes.
 - `RequestUnsupportedException` for HTTP 404/405, a subclass of `RequestClientException`, so existing handlers still catch it.
 - `HomeStatus.room_records` and `HomeStatus.module_records`: raw `homestatus` records by ID, conflicting duplicates left out. Both default to empty, so positional construction keeps working. Equality compares them too; `repr` leaves them out.
 - Conversions `heating_curve_from_api`/`heating_curve_to_api` (API/10) and `hysteresis_from_api`/`hysteresis_to_api` ((API+1)/10). The heating curve was checked on the vSMART and MiGo apps, the hysteresis on vSMART only.
@@ -16,7 +16,10 @@
 ### Fixes
 
 - `ThermostatAuth` rebuilt each request without its extensions, so the request timeout (15 s, or the client's default) never reached the transport. The rebuilt requests now keep them.
-- Because the 15 s timeout now works, the existing retry of all existing methods, writes included, can send a request again after a timeout (up to 10 attempts or 5 minutes). Before, such a request waited without limit.
+- Writes whose outcome is unknown are no longer sent again. With a working timeout, the existing retry (up to 10 attempts or 5 minutes) would otherwise repeat a change that the server may already have applied. This is an intentional change for all methods that change state:
+  - After a read or write timeout, a connection lost once the request was on its way, or a redirect, the request is not repeated and the exception goes to the caller. The exception types are unchanged.
+  - A write is still repeated when it was never sent (connection failed or timed out, no free connection in the pool) and, as before, after a 5xx response.
+  - Existing reads keep their retry, although they use POST too, and optional reads keep `OptionalReadPolicy`. The token refresh after 401/403 and the handling of 429 are unchanged.
 
 ## 0.5.0 — Boiler system mode control
 
