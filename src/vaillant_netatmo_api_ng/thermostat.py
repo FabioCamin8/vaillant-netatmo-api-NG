@@ -108,6 +108,18 @@ class ThermostatClient(BaseClient):
     Uses BaseClient as a basis for making HTTP requests.
     """
 
+    # Add the path of every new method that changes state, so that it is not sent twice.
+    _write_paths = frozenset({
+        _SET_HOME_DATA,
+        _SET_STATE,
+        _SET_SYSTEM_MODE_PATH,
+        _SET_MINOR_MODE_PATH,
+        _SYNC_SCHEDULE_PATH,
+        _SWITCH_SCHEDULE_PATH,
+        _SET_HOT_WATER_TEMPERATURE_PATH,
+        _MODIFY_DEVICE_PARAM_PATH,
+    })
+
     def __init__(
         self,
         client: AsyncClient,
@@ -680,7 +692,7 @@ def _optional_read_error_handler() -> Generator[None]:
     """client_error_handler for optional reads, which may safely repeat a request.
 
     Any other transport error, such as a server disconnect, becomes a NetworkException.
-    The existing methods do not get this, because their retry would also repeat writes.
+    The existing methods do not get this: they raise such an error unchanged, as in 0.5.0.
     """
     try:
         with client_error_handler():
