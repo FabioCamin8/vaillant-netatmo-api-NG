@@ -23,6 +23,7 @@ from vaillant_netatmo_api_ng import (
     RequestUnauthorizedException,
     RequestUnsupportedException,
     Device,
+    Home,
     HomeSettings,
     ModuleSettings,
     ThermostatClient,
@@ -563,3 +564,13 @@ def test_hysteresis(raw, app):
 def test_conversions_reject_non_numbers(value):
     assert heating_curve_from_api(value) is None
     assert hysteresis_from_api(value) is None
+
+
+def test_home_record_keeps_untyped_fields():
+    raw = {"id": "home", "name": "Home", "rooms": [{"id": "room"}], "therm_mode": "away", "schedules": []}
+    home = Home(**raw)
+
+    assert home.record == raw
+    assert home.record is not raw
+    assert home == Home(id="home", rooms=[{"id": "room"}])
+    assert Home().record == {"id": None, "name": "", "rooms": []}

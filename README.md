@@ -116,6 +116,8 @@ They run under `OptionalReadPolicy` (default: 2 attempts, 10 s timeout, at most 
 
 With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by GET when the POST is answered with 405. This is an extra request within the same attempt. For `getconfigs` it puts the home ID in the URL, so httpx's INFO logging shows it.
 
+`Home.record` is the raw record of each home returned by `async_get_homes_data`, for fields without a typed attribute such as `therm_mode`, `therm_mode_endtime` and `schedules`. `Home` equality ignores it.
+
 `HomeStatus.room_records` and `HomeStatus.module_records` give the raw `homestatus` records by ID for fields without a typed attribute, such as `heating_power_request`, `humidity`, `water_pressure`, `wifi_strength` and `rf_strength`. A missing key means not reported; `0` and `False` are values. `HomeStatus` equality compares the raw records too; `repr` leaves them out.
 
 `heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps and return `None` for invalid input. The heating curve was checked on vSMART and MiGo, the hysteresis on vSMART only.
