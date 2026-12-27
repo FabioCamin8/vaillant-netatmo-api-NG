@@ -17,10 +17,11 @@
 ### Fixes
 
 - `ThermostatAuth` rebuilt each request without its extensions, so the request timeout (15 s, or the client's default) never reached the transport. The rebuilt requests now keep them.
-- Writes whose outcome is unknown are no longer sent again. With a working timeout, the existing retry (up to 10 attempts or 5 minutes) would otherwise repeat a change that the server may already have applied. This is an intentional change for all methods that change state:
-  - After a read or write timeout, a connection lost once the request was on its way, or a redirect, the request is not repeated and the exception goes to the caller. The exception types are unchanged.
-  - A write is still repeated when it was never sent (connection failed or timed out, no free connection in the pool) and, as before, after a 5xx response.
-  - Existing reads keep their retry, although they use POST too, and optional reads keep `OptionalReadPolicy`. The token refresh after 401/403 and the handling of 429 are unchanged.
+- Writes are sent again only when the request never left the client. With a working timeout, the existing retry (up to 10 attempts or 5 minutes) would otherwise repeat a change that the server may already have applied, and could overwrite a newer one. This is an intentional change for all methods that change state:
+  - After a read or write timeout, a connection lost once the request was on its way, or any 5xx response, the request is not repeated and the exception goes to the caller. The exception types are unchanged. In 0.5.0 a 5xx response was repeated.
+  - Redirects are not followed, even if the supplied `AsyncClient` has `follow_redirects=True`, and raise `RequestException`. The client itself is not changed.
+  - A write is still repeated when it was never sent: connection failed or timed out, or no free connection in the pool.
+  - Reads keep their retry and the client's redirect setting, although they use POST too, and optional reads keep `OptionalReadPolicy`. The login request, the token refresh after 401/403 and the handling of 429 are unchanged.
 
 ## 0.5.0 — Boiler system mode control
 

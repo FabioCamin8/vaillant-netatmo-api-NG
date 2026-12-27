@@ -1,4 +1,4 @@
-"""Writes with an unknown outcome are sent once; reads keep their retry."""
+"""Writes are repeated only when they were never sent; reads keep their retry."""
 
 import inspect
 import json
@@ -88,6 +88,8 @@ OPTIONAL_READS = {
     "async_get_readonly_device_states": (),
 }
 
+REFRESHED = httpx.Response(200, json={"access_token": "67890", "refresh_token": "fghij", "expires_in": 10800})
+
 every_write = pytest.mark.parametrize("name", WRITES)
 # One write through _old_post and one through _post.
 both_paths = pytest.mark.parametrize("name", ["async_set_hot_water_temperature", "async_set_state_for_room"])
@@ -153,6 +155,10 @@ async def test_write_is_not_repeated_after_a_read_timeout(name):
     (httpx.CloseError, NetworkException),
     (httpx.RemoteProtocolError, httpx.RemoteProtocolError),
     (302, RequestException),
+    (500, RequestServerException),
+    (502, RequestServerException),
+    (503, RequestServerException),
+    (504, RequestServerException),
     (429, RequestBackoffException),
 ])
 async def test_write_is_sent_once(name, failure, exception):
@@ -175,27 +181,75 @@ async def test_write_that_was_never_sent_is_repeated(name, failure):
 
 
 @both_paths
-@pytest.mark.parametrize("status", [500, 502, 503, 504])
-async def test_write_is_still_repeated_after_a_5xx_response(name, status):
-    """Unchanged since 0.5.0: the server_errors tests in thermostat_test.py require it."""
-    client, calls = scripted(status, 200)
-    await write(client, name)
-    assert len(calls) == 2
-
-
-@both_paths
-@pytest.mark.parametrize("first", [httpx.ConnectError, 503])
-async def test_repeated_write_stops_at_an_unknown_outcome(name, first):
-    client, calls = scripted(first, httpx.ReadTimeout)
-    with pytest.raises(NetworkTimeoutException):
+@pytest.mark.parametrize("final,exception", [
+    (httpx.ReadTimeout, NetworkTimeoutException),
+    (503, RequestServerException),
+])
+async def test_repeated_write_stops_at_an_unknown_outcome(name, final, exception):
+    client, calls = scripted(httpx.ConnectError, final, 200)
+    with pytest.raises(exception):
         await write(client, name)
     assert len(calls) == 2
 
 
+# Redirects, with a client that follows them
+
+
+def redirecting(status):
+    """Redirect every request to /moved, which answers with success."""
+    def handler(request, n):
+        if request.url.path == "/moved":
+            return {"status": "ok"}
+        return httpx.Response(status, headers={"location": "/moved"})
+    client, calls = make_client(handler)
+    client._client.follow_redirects = True
+    return client, calls
+
+
+@every_write
+@pytest.mark.parametrize("status", [307, 308])
+async def test_write_does_not_follow_a_redirect(name, status):
+    client, calls = redirecting(status)
+    with pytest.raises(RequestException) as error:
+        await write(client, name)
+    assert type(error.value) is RequestException
+    assert [(call.method, str(call.url)) for call in calls] == [("POST", WRITES[name][1])]
+    assert client._client.follow_redirects is True
+
+
+@both_paths
+@pytest.mark.parametrize("status", [301, 302, 303])
+async def test_write_does_not_become_a_get(name, status):
+    """httpx turns a POST into a GET when it follows these."""
+    client, calls = redirecting(status)
+    with pytest.raises(RequestException):
+        await write(client, name)
+    assert [call.method for call in calls] == ["POST"]
+
+
+@both_paths
+async def test_write_does_not_follow_a_redirect_after_a_token_refresh(name):
+    client, calls = scripted(401, REFRESHED, httpx.Response(307, headers={"location": "/moved"}), 200)
+    client._client.follow_redirects = True
+    with pytest.raises(RequestException):
+        await write(client, name)
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("helper", ["_post", "_old_post"])
+@pytest.mark.parametrize("follow", [True, False])
+async def test_reads_keep_the_redirect_setting_of_the_client(helper, follow):
+    client, calls = redirecting(307)
+    client._client.follow_redirects = follow
+    if follow:
+        assert await getattr(client, helper)("api/read", json={}) == {"status": "ok"}
+    else:
+        with pytest.raises(RequestException):
+            await getattr(client, helper)("api/read", json={})
+    assert calls[-1].url.path == ("/moved" if follow else "/api/read")
+
+
 # Writes: token refresh and payload
-
-
-REFRESHED = httpx.Response(200, json={"access_token": "67890", "refresh_token": "fghij", "expires_in": 10800})
 
 
 @both_paths
@@ -209,9 +263,13 @@ async def test_write_succeeds_after_a_token_refresh(name, status):
 
 
 @both_paths
-async def test_write_timeout_after_a_token_refresh_is_final(name):
-    client, calls = scripted(401, REFRESHED, httpx.ReadTimeout)
-    with pytest.raises(NetworkTimeoutException):
+@pytest.mark.parametrize("final,exception", [
+    (httpx.ReadTimeout, NetworkTimeoutException),
+    (503, RequestServerException),
+])
+async def test_write_failure_after_a_token_refresh_is_final(name, final, exception):
+    client, calls = scripted(401, REFRESHED, final)
+    with pytest.raises(exception):
         await write(client, name)
     assert len(calls) == 3
 

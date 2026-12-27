@@ -189,7 +189,7 @@ async with thermostat_client(CLIENT_ID, CLIENT_SECRET, token, handle_token_updat
 
 Each request has a 15 s timeout for each of its phases. The existing reads are repeated after a timeout, a network error or a 5xx response, for up to 10 attempts or 5 minutes. A server disconnect (httpx's `RemoteProtocolError`) is raised at once.
 
-The methods that change state (`async_set_*`, `async_sync_schedule`, `async_switch_schedule` and `async_modify_device_params`) are repeated only when the request was never sent (connection failed or timed out, no free connection in the pool) or when the server answered with a 5xx response. After any other timeout, a lost connection or a redirect the server may already have applied the change, so the request is not repeated and the exception is raised: `NetworkTimeoutException`, `NetworkException`, `RequestException` for a redirect, or `RemoteProtocolError`. Read the state back before sending the change again.
+The methods that change state (`async_set_*`, `async_sync_schedule`, `async_switch_schedule` and `async_modify_device_params`) are repeated only when the request was never sent (connection failed or timed out, no free connection in the pool). After any other timeout, a lost connection or a 5xx response the server may already have applied the change, so the request is not repeated and the exception is raised: `NetworkTimeoutException`, `NetworkException`, `RemoteProtocolError` or `RequestServerException`. These methods do not follow redirects either, whatever the `follow_redirects` setting of the client, and raise `RequestException`. Read the state back before sending the change again.
 
 For reads and writes alike, 401/403 leads to one token refresh and one repeat of the request, and 429 is raised at once.
 
