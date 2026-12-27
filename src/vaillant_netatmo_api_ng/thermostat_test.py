@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pytest_mock import MockerFixture
 from respx import MockRouter
 
-from vaillant_netatmo_api_ng.errors import RequestClientException, UnsuportedArgumentsException
+from vaillant_netatmo_api_ng.errors import RequestClientException, RequestServerException, UnsuportedArgumentsException
 from vaillant_netatmo_api_ng.thermostat import Device, MeasurementItem, MeasurementScale, MeasurementType, SetpointMode, SystemMode, TimeSlot, Zone, thermostat_client
 from vaillant_netatmo_api_ng.token import Token
 
@@ -231,16 +231,17 @@ class TestThermostat:
             with pytest.raises(RequestClientException):
                 await client.async_set_system_mode(set_system_mode_request["device_id"], set_system_mode_request["module_id"], SystemMode.SUMMER)
 
-    async def test_async_set_system_mode__server_errors__retry_until_success(self, respx_mock: MockRouter):
+    async def test_async_set_system_mode__server_errors__raises_error_without_retry(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/setsystemmode", data=set_system_mode_request).mock(side_effect=[
             httpx.Response(500),
             httpx.Response(200, json=set_system_mode_response),
         ])
 
         async with thermostat_client("", "", token, None) as client:
-            await client.async_set_system_mode(set_system_mode_request["device_id"], set_system_mode_request["module_id"], SystemMode.SUMMER)
+            with pytest.raises(RequestServerException):
+                await client.async_set_system_mode(set_system_mode_request["device_id"], set_system_mode_request["module_id"], SystemMode.SUMMER)
 
-            assert respx_mock.calls.call_count == 2
+            assert respx_mock.calls.call_count == 1
 
     async def test_async_set_system_mode__valid_request_params__doesnt_raise_error(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/setsystemmode",
@@ -297,23 +298,24 @@ class TestThermostat:
                     [TimeSlot(**{"id": 0, "m_offset": 0})],
                 )
 
-    async def test_async_sync_schedule__server_errors__retry_until_success(self, respx_mock: MockRouter):
+    async def test_async_sync_schedule__server_errors__raises_error_without_retry(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/syncschedule", data=sync_schedule_request).mock(side_effect=[
             httpx.Response(500),
             httpx.Response(200, json=sync_schedule_response),
         ])
 
         async with thermostat_client("", "", token, None) as client:
-            await client.async_sync_schedule(
-                sync_schedule_request["device_id"],
-                sync_schedule_request["module_id"],
-                sync_schedule_request["schedule_id"],
-                sync_schedule_request["name"],
-                [Zone(**{"temp": 20, "id": 0, "hw": True})],
-                [TimeSlot(**{"id": 0, "m_offset": 0})],
-            )
+            with pytest.raises(RequestServerException):
+                await client.async_sync_schedule(
+                    sync_schedule_request["device_id"],
+                    sync_schedule_request["module_id"],
+                    sync_schedule_request["schedule_id"],
+                    sync_schedule_request["name"],
+                    [Zone(**{"temp": 20, "id": 0, "hw": True})],
+                    [TimeSlot(**{"id": 0, "m_offset": 0})],
+                )
 
-            assert respx_mock.calls.call_count == 2
+            assert respx_mock.calls.call_count == 1
 
     async def test_async_sync_schedule__valid_request_params__doesnt_raise_error(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/syncschedule",
@@ -341,20 +343,21 @@ class TestThermostat:
                     sync_schedule_request["schedule_id"],
                 )
 
-    async def test_async_switch_schedule__server_errors__retry_until_success(self, respx_mock: MockRouter):
+    async def test_async_switch_schedule__server_errors__raises_error_without_retry(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/switchschedule", data=switch_schedule_request).mock(side_effect=[
             httpx.Response(500),
             httpx.Response(200, json=switch_schedule_response),
         ])
 
         async with thermostat_client("", "", token, None) as client:
-            await client.async_switch_schedule(
-                sync_schedule_request["device_id"],
-                sync_schedule_request["module_id"],
-                sync_schedule_request["schedule_id"],
-            )
+            with pytest.raises(RequestServerException):
+                await client.async_switch_schedule(
+                    sync_schedule_request["device_id"],
+                    sync_schedule_request["module_id"],
+                    sync_schedule_request["schedule_id"],
+                )
 
-            assert respx_mock.calls.call_count == 2
+            assert respx_mock.calls.call_count == 1
 
     async def test_async_switch_schedule__valid_request_params__doesnt_raise_error(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/switchschedule",
@@ -378,19 +381,20 @@ class TestThermostat:
                     async_set_hot_water_temperature_request["dhw"],
                 )
 
-    async def test_async_set_hot_water_temperature__server_errors__retry_until_success(self, respx_mock: MockRouter):
+    async def test_async_set_hot_water_temperature__server_errors__raises_error_without_retry(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/sethotwatertemperature", data=async_set_hot_water_temperature_request).mock(side_effect=[
             httpx.Response(500),
             httpx.Response(200, json=async_set_hot_water_temperature_response),
         ])
 
         async with thermostat_client("", "", token, None) as client:
-            await client.async_set_hot_water_temperature(
-                async_set_hot_water_temperature_request["device_id"],
-                async_set_hot_water_temperature_request["dhw"],
-            )
+            with pytest.raises(RequestServerException):
+                await client.async_set_hot_water_temperature(
+                    async_set_hot_water_temperature_request["device_id"],
+                    async_set_hot_water_temperature_request["dhw"],
+                )
 
-            assert respx_mock.calls.call_count == 2
+            assert respx_mock.calls.call_count == 1
 
     async def test_async_set_hot_water_temperature__valid_request_params__doesnt_raise_error(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/sethotwatertemperature",
@@ -413,19 +417,20 @@ class TestThermostat:
                     async_modify_device_param_request["setpoint_default_duration"],
                 )
 
-    async def test_async_modify_device_param__server_errors__retry_until_success(self, respx_mock: MockRouter):
+    async def test_async_modify_device_param__server_errors__raises_error_without_retry(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/modifydeviceparam", data=async_modify_device_param_request).mock(side_effect=[
             httpx.Response(500),
             httpx.Response(200, json=async_modify_device_param_response),
         ])
 
         async with thermostat_client("", "", token, None) as client:
-            await client.async_modify_device_params(
-                async_modify_device_param_request["device_id"],
-                async_modify_device_param_request["setpoint_default_duration"],
-            )
+            with pytest.raises(RequestServerException):
+                await client.async_modify_device_params(
+                    async_modify_device_param_request["device_id"],
+                    async_modify_device_param_request["setpoint_default_duration"],
+                )
 
-            assert respx_mock.calls.call_count == 2
+            assert respx_mock.calls.call_count == 1
 
     async def test_async_modify_device_param__valid_request_params__doesnt_raise_error(self, respx_mock: MockRouter):
         respx_mock.post("https://api.netatmo.com/api/modifydeviceparam",

@@ -96,6 +96,34 @@ whether a boolean is available. Match module IDs within the requested home's
 topology. Each snapshot is uncached, but the API's server-side update latency
 is not guaranteed and no measurement timestamp is inferred.
 
+### Ecosystem profiles and optional settings reads (unreleased)
+
+`ThermostatClient(client, token_store, profile=..., optional_read_policy=...)` keeps the Vaillant vSMART behaviour by default. For MiGo accounts pass `profile=profile_for_client_id(client_id)` (or `MIGO_PROFILE`): `homesdata` then uses the MiGo app identifier. Control requests and `homestatus` are unchanged for every profile.
+
+Three optional reads return validated records or raise `NonOkResponseException`; an empty `getreadonlydevicestate` list is a valid result:
+
+```python
+home = await client.async_get_detailed_home(home_id)      # advanced heating settings per module
+config = await client.async_get_home_config(home_id)      # hot water settings and limits
+modules = await client.async_get_readonly_device_states()
+
+home.record                                               # the raw home record, also on config
+home.modules[module_id].dhw_control                       # str or None
+config.modules[module_id].dhw_always_on                   # bool or None
+```
+
+They run under `OptionalReadPolicy` (default: 2 attempts, 10 s timeout, at most 2 s between attempts) instead of the longer retry of the other methods. The timeout is httpx's timeout for each phase of a request, not a limit on the total time. Only timeouts, network errors (server disconnects included) and 5xx responses are retried. `RequestBackoffException` (429), `RequestUnsupportedException` (404/405, a `RequestClientException`) and `RequestException` (3xx) are raised at once. `RequestUnauthorizedException` (401/403) is raised after one token refresh and one repeat of the request, without further attempts.
+
+With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by GET when the POST is answered with 405. This is an extra request within the same attempt. For `getconfigs` it puts the home ID in the URL, so httpx's INFO logging shows it.
+
+`Home.record` is the raw record of each home returned by `async_get_homes_data`, for fields without a typed attribute such as `therm_mode`, `therm_mode_endtime` and `schedules`. `Home` equality ignores it.
+
+`HomeStatus.room_records` and `HomeStatus.module_records` give the raw `homestatus` records by ID for fields without a typed attribute, such as `heating_power_request`, `humidity`, `water_pressure`, `wifi_strength` and `rf_strength`. A missing key means not reported; `0` and `False` are values. `HomeStatus` equality compares the raw records too; `repr` leaves them out.
+
+`heating_curve_from_api` (API/10) and `hysteresis_from_api` ((API+1)/10) convert to the values shown in the official apps and return `None` for invalid input. The heating curve was checked on vSMART and MiGo, the hysteresis on vSMART only.
+
+`dhw_control` and `dhw_always_on` are raw API values, `None` when the read did not report them. `dhw_control` is on `Device` (from `getthermostatsdata`) and on the modules of the detailed read; the two sources can differ for a few minutes after a change. Seen so far: `instantaneous` and `water_tank`. It does not show whether a hot water tank exists. `dhw_always_on` comes from `getconfigs` only, and its meaning is not verified.
+
 ### Existing authentication and thermostat operations
 
 ### Getting the token from the OAuth API
@@ -156,6 +184,14 @@ async with thermostat_client(CLIENT_ID, CLIENT_SECRET, token, handle_token_updat
 
     await client.async_set_system_mode(d_id, m_id, SystemMode.WINTER)
 ```
+
+### Retries and writes with an unknown outcome (unreleased)
+
+Each request has a 15 s timeout for each of its phases. The existing reads are repeated after a timeout, a network error or a 5xx response, for up to 10 attempts or 5 minutes. A server disconnect (httpx's `RemoteProtocolError`) is raised at once.
+
+The methods that change state (`async_set_*`, `async_sync_schedule`, `async_switch_schedule` and `async_modify_device_params`) are repeated only when the request was never sent (connection failed or timed out, no free connection in the pool). After any other timeout, a lost connection or a 5xx response the server may already have applied the change, so the request is not repeated and the exception is raised: `NetworkTimeoutException`, `NetworkException`, `RemoteProtocolError` or `RequestServerException`. These methods do not follow redirects either, whatever the `follow_redirects` setting of the client, and raise `RequestException`. Read the state back before sending the change again.
+
+For reads and writes alike, 401/403 leads to one token refresh and one repeat of the request, and 429 is raised at once.
 
 ### Using clients as singletons
 

@@ -4,7 +4,11 @@ from enum import Enum
 
 
 class Home:
-    """Home model representing a home in Vaillant system."""
+    """Home model representing a home in Vaillant system.
+
+    record is the raw homesdata record, for fields without a typed attribute (for example
+    therm_mode, therm_mode_endtime, schedules). It is not part of the equality.
+    """
 
     def __init__(
         self,
@@ -18,6 +22,7 @@ class Home:
         self.id = id
         self.name = name
         self.rooms = [Room(**room) for room in rooms]
+        self.record = {**kwargs, "id": id, "name": name, "rooms": rooms}
 
     def __eq__(self, other: Home):
         if not isinstance(other, Home):
