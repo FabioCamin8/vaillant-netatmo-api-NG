@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Heating anticipation and room temperature offset
+## 0.7.0 — Heating anticipation and room temperature offset
 
 ### Added
 

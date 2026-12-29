@@ -32,10 +32,10 @@ This fork is also independent of the original project's maintainer. See [LICENSE
 
 ## Installation
 
-Choose a **published version** from [PyPI](https://pypi.org/project/vaillant-netatmo-api-ng/) or [GitHub Releases](https://github.com/LEOSCHUMY/vaillant-netatmo-api-NG/releases), and read the documentation at that release tag. Merging release preparation does not publish the package; the command below requires version 0.6.0 to be available on PyPI.
+Choose a **published version** from [PyPI](https://pypi.org/project/vaillant-netatmo-api-ng/) or [GitHub Releases](https://github.com/LEOSCHUMY/vaillant-netatmo-api-NG/releases), and read the documentation at that release tag. Merging release preparation does not publish the package; the command below requires version 0.7.0 to be available on PyPI.
 
 ```bash
-python -m pip install 'vaillant-netatmo-api-ng==0.6.0'
+python -m pip install 'vaillant-netatmo-api-ng==0.7.0'
 ```
 
 The **distribution name** is `vaillant-netatmo-api-ng`; version **0.3.0 and later** uses the separate Python **import name** `vaillant_netatmo_api_ng`:
@@ -126,11 +126,11 @@ With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by
 
 `dhw_control` and `dhw_always_on` are raw API values, `None` when the read did not report them. `dhw_control` is on `Device` (from `getthermostatsdata`) and on the modules of the detailed read; the two sources can differ for a few minutes after a change. Seen so far: `instantaneous` and `water_tank`. It does not show whether a hot water tank exists. `dhw_always_on` comes from `getconfigs` only, and its meaning is not verified.
 
-### Heating anticipation and room temperature offset (unreleased)
+### Heating anticipation and room temperature offset (since 0.7.0)
 
 ```python
 await client.async_set_heating_anticipation(home_id, True)               # or False
-await client.async_set_room_temperature_offset(home_id, room_id, 0.5)    # °C, 0 removes it
+await client.async_set_room_temperature_offset(home_id, room_id, 0.1)    # °C, 0 removes it
 ```
 
 Each call changes only that setting. An HTTP 200 response that reports an application error raises `NonOkResponseException`: a status other than `ok`, or a non-empty `error` or `errors` at the top level or in `body`. The library does not check the range of the offset.
