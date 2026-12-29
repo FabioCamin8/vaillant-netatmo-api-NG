@@ -26,7 +26,14 @@ from .errors import (
     UnsuportedArgumentsException,
     client_error_handler,
 )
-from .settings import HomeSettings, parse_home_settings, valid_detailed_home, valid_home_config, valid_readonly_modules
+from .settings import (
+    HomeSettings,
+    parse_home_settings,
+    reports_error,
+    valid_detailed_home,
+    valid_home_config,
+    valid_readonly_modules,
+)
 from .thermostat_auth import ThermostatAuth
 from .time import now
 from .token import Token, TokenStore
@@ -63,6 +70,7 @@ _GET_CONFIGS_PATH = "syncapi/v1/getconfigs"
 _GET_READONLY_DEVICE_STATE_PATH = "syncapi/v1/getreadonlydevicestate"
 _VAILLANT_APP_VERSION = "2.4.5.0"
 _SET_HOME_DATA = "api/sethomedata"
+_SET_ROOM_MEASURE_OFFSET_PATH = "api/setroommeasureoffset"
 _SET_STATE = "syncapi/v1/setstate"
 
 _GET_THERMOSTATS_DATA_PATH = "api/getthermostatsdata"
@@ -111,6 +119,7 @@ class ThermostatClient(BaseClient):
     # Add the path of every new method that changes state, so that it is not sent twice.
     _write_paths = frozenset({
         _SET_HOME_DATA,
+        _SET_ROOM_MEASURE_OFFSET_PATH,
         _SET_STATE,
         _SET_SYSTEM_MODE_PATH,
         _SET_MINOR_MODE_PATH,
@@ -327,6 +336,53 @@ class ThermostatClient(BaseClient):
         )
 
         if body["status"] != _RESPONSE_STATUS_OK:
+            raise NonOkResponseException(
+                "Unknown response error. Check the log for more details.", path=path, data=data, body=body
+            )
+
+    async def async_set_heating_anticipation(self, home_id: str, anticipation: bool) -> None:
+        """
+        Turn heating anticipation on or off for a home. No other home setting is sent.
+
+        On success, returns nothing. On error, throws an exception, also when an HTTP 200 response reports an application error.
+        """
+
+        await self._write_setting(
+            _SET_HOME_DATA,
+            {"home": {"id": home_id, "anticipation": anticipation}},
+        )
+
+    async def async_set_room_temperature_offset(self, home_id: str, room_id: str, offset: float) -> None:
+        """
+        Set the offset, in °C, that corrects a room's measured temperature. 0 removes the correction.
+
+        On success, returns nothing. On error, throws an exception, also when an HTTP 200 response reports an application error.
+        """
+
+        await self._write_setting(
+            _SET_ROOM_MEASURE_OFFSET_PATH,
+            {
+                "home_id": home_id,
+                "room_id": room_id,
+                "data_type": "temperature",
+                "device_type": _VAILLANT_DEVICE_TYPE,
+                "offset": offset,
+            },
+        )
+
+    async def _write_setting(self, path: str, data: dict) -> None:
+        """
+        Send a settings write and check the whole response, not only its status.
+
+        On success, returns nothing. On error, throws an exception.
+        """
+
+        body = await self._post(
+            path,
+            json=data,
+        )
+
+        if reports_error(body):
             raise NonOkResponseException(
                 "Unknown response error. Check the log for more details.", path=path, data=data, body=body
             )

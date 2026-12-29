@@ -126,6 +126,17 @@ With the MiGo profile, `getconfigs` and `getreadonlydevicestate` are repeated by
 
 `dhw_control` and `dhw_always_on` are raw API values, `None` when the read did not report them. `dhw_control` is on `Device` (from `getthermostatsdata`) and on the modules of the detailed read; the two sources can differ for a few minutes after a change. Seen so far: `instantaneous` and `water_tank`. It does not show whether a hot water tank exists. `dhw_always_on` comes from `getconfigs` only, and its meaning is not verified.
 
+### Heating anticipation and room temperature offset (unreleased)
+
+```python
+await client.async_set_heating_anticipation(home_id, True)               # or False
+await client.async_set_room_temperature_offset(home_id, room_id, 0.5)    # °C, 0 removes it
+```
+
+Each call changes only that setting. An HTTP 200 response that reports an application error raises `NonOkResponseException`: a status other than `ok`, or a non-empty `error` or `errors` at the top level or in `body`. The library does not check the range of the offset.
+
+The current values are in the `homesdata` response: `anticipation` on `Home.record`, and `measure_offset_NAVaillant_temperature` on each room of `Home.record["rooms"]`. A read shortly after a write can still show the previous value.
+
 ### Existing authentication and thermostat operations
 
 ### Getting the token from the OAuth API

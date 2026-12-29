@@ -61,13 +61,23 @@ def _has_error(record: Any) -> bool:
     return isinstance(record, dict) and bool(record.get("error") or record.get("errors"))
 
 
-def _body(response: Any, path: str) -> Any:
-    if (
+def reports_error(response: Any) -> bool:
+    """Whether a parsed HTTP 200 response reports an application error.
+
+    That is a status other than "ok", or a non-empty error or errors at the top level or in
+    the body. Empty ones are not errors, and a missing status alone is not one either.
+    """
+
+    return (
         not isinstance(response, dict)
         or response.get("status", "ok") != "ok"
         or _has_error(response)
         or _has_error(response.get("body"))
-    ):
+    )
+
+
+def _body(response: Any, path: str) -> Any:
+    if reports_error(response):
         raise NonOkResponseException("API reported an error", path=path)
     return response.get("body")
 
