@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Heating anticipation and room temperature offset
+
+### Added
+
+- `ThermostatClient.async_set_heating_anticipation(home_id, anticipation)` turns heating anticipation on or off via `api/sethomedata`. It sends no other home setting; `async_set_home_data` and its payload are unchanged.
+- `ThermostatClient.async_set_room_temperature_offset(home_id, room_id, offset)` sets a room's temperature offset in °C via `api/setroommeasureoffset`. An offset of `0` removes the correction.
+- Both raise `NonOkResponseException` when an HTTP 200 response reports an application error: a status other than `ok`, or a non-empty `error` or `errors` at the top level or in `body`. Empty ones are not errors. The other writes still check only `status`.
+- Both follow the write retry of 0.6.0: a request is sent again only if it never left the client.
+
 ## 0.6.0 — Shared read-only client for vSMART and MiGo
 
 ### Added

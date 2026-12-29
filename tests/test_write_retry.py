@@ -34,7 +34,7 @@ END = datetime(2100, 1, 1)
 APP = {"app_identifier": "app_thermostat_vaillant"}
 DEVICE = {"device_id": "device", "module_id": "module"}
 
-# Every method that changes state: arguments, URL and the payload sent by a640195.
+# Every method that changes state: arguments, URL and payload.
 WRITES = {
     "async_set_system_mode": (
         ("device", "module", SystemMode.SUMMER), OLD_HOST + "api/setsystemmode", {**DEVICE, "system_mode": "summer"},
@@ -59,6 +59,13 @@ WRITES = {
     "async_set_home_data": (
         ("home", TemperatureControlMode.HEATING, ThermMode.AWAY), HOST + "api/sethomedata",
         {"home": {"id": "home", "temperature_control_mode": "heating", "therm_mode": "away"}, **APP},
+    ),
+    "async_set_heating_anticipation": (
+        ("home", False), HOST + "api/sethomedata", {"home": {"id": "home", "anticipation": False}},
+    ),
+    "async_set_room_temperature_offset": (
+        ("home", "room", 0), HOST + "api/setroommeasureoffset",
+        {"home_id": "home", "room_id": "room", "data_type": "temperature", "device_type": "NAVaillant", "offset": 0},
     ),
     "async_set_state_for_room": (
         ("home", "room", ThermSetpointMode.MANUAL, 21.5, END), HOST + "syncapi/v1/setstate",
@@ -275,7 +282,7 @@ async def test_write_failure_after_a_token_refresh_is_final(name, final, excepti
 
 
 @every_write
-async def test_write_payload_is_unchanged(name):
+async def test_write_payload(name):
     client, calls = scripted(200)
     await write(client, name)
     assert [(str(call.url), payload(call)) for call in calls] == [WRITES[name][1:]]
